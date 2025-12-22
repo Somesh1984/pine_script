@@ -1,0 +1,349 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © InvestoIQ
+
+//@version=6
+indicator("Somesh_Structure","somesh", overlay = true,max_lines_count = 500,max_labels_count = 500)
+
+show_inside = input.bool(false,"show_inside",inline = "inside")
+inside_color = input.color(color.new(color.white,25),inline = "inside")
+showIDM = input.bool(true,"Mark previous IDM", group = "IDM",inline = "idm_1")
+idmColor = input.color(color.rgb(255, 255, 255), "--", group = "IDM",inline = "idm_1")
+showliveIDM = input.bool(true,"Mark live IDM", group = "IDM",inline = "idm_1")
+
+showHL = input.bool(true, "Mark H/L", group = "H/L marking options",inline = "H/L_1")
+HLcolor = input.color(color.blue, "H/L color", group = "H/L marking options",inline = "H/L_1")
+
+showSw = input.bool(true, "Show H/L sweeping lines", group = "H/L sweeps",inline = "H/L sweeps_1")
+swColor  = input.color(color.new(color.yellow,20), "--", group = "H/L sweeps",inline = "H/L sweeps_1")
+markX = input.bool(true, 'Mark "X"', group = "H/L sweeps",inline = "H/L sweeps_1")
+
+showBC = input.bool(true, "Mark BoS/ChoCH", group = "BoS/Choch",inline = "BoS/Choch_1")
+bull = input.color(color.green, " ", inline = "BoS/Choch_1",group = "BoS/Choch")
+bear = input.color(color.red  , " ", inline = "BoS/Choch_1",group = "BoS/Choch")
+
+showMn = input.bool(false, "Mark out internal structure", group = "Internal structue",inline = "Internal structue_1")
+sideways = input.bool(true,"inside","Shows inside candles in different color",group = "Internal structue",inline = "Internal structue_1")
+puUpco = input.color(color.red  , "High pivots", inline = "mnco", group = "Internal structue")
+puDnco = input.color(color.green, "Low pivots" , inline = "mnco", group = "Internal structue")
+
+var bool bull_up = bool(na)
+
+sh = false
+sl = false
+
+is_inside = true
+bull_bos = false
+bull_mss = false
+bear_bos = false
+bear_mss = false
+
+var top = high
+var bot = low
+
+var bool mnUp = bool(na)
+var bool mnDn = bool(na)
+float mnStrc = na
+
+var H = high
+var Hbar = bar_index
+
+var L = low
+var int Lbar = bar_index
+
+var lastH = high
+var int lastHbar = bar_index
+
+var lastL = low
+var int lastLbar = bar_index
+
+var lastHH = high
+var int lastHHbar = bar_index
+
+var lastLL = low
+var int lastLLbar = bar_index
+
+var puUp = high
+var int puUpbar = na
+
+var puDn = low
+var int puDnbar = na
+
+var idmB = low
+var int idmB_bar = na
+
+var idmS = high
+var int idmS_bar = na
+
+var label lv_lbl = na
+var line lv_line = na
+var int lastHL = na
+
+lastHL := math.max(Hbar, Lbar)
+var bool isBosUp = false
+var bool isBosDn = false
+var bool isCocUp = bool(na)
+var bool isCocDn = bool(na)
+
+trend_up = isBosUp or isCocUp
+trend_dn = isCocDn or isBosDn
+
+maxlen = bar_index - 500
+color transp = color.new(#36f8de, 100)
+
+IDM(bool BS) =>
+    IDMid = BS ? idmB_bar : idmS_bar
+    idmprc = BS ? idmB : idmS
+    idmStyle = BS ? label.style_label_up : label.style_label_down
+    IDMid := IDMid < maxlen ? maxlen : IDMid
+    if showIDM
+        line.new(IDMid,idmprc,bar_index,idmprc,color = idmColor,style = line.style_dotted)
+        label.new(int(math.avg(bar_index,IDMid)),idmprc, "IDM", color = transp, textcolor = idmColor, style = idmStyle,size = size.small)
+
+cfHL(bool ifHL) =>
+    [ifHLbarid, HLprc] = switch
+        ifHL => [Hbar, H]
+        => [Lbar, L]
+    ifHL_txt = if ifHL
+        if H == lastHH
+            "HH"
+        else
+            "LH"
+    else
+        if L == lastLL
+            "LL"
+        else
+            "HL"
+    cfHLStyle = ifHL ? label.style_label_down : label.style_label_up
+    if showHL
+        label.new(ifHLbarid,HLprc,ifHL_txt, color = transp, textcolor = HLcolor, style = cfHLStyle)
+
+sweep(bool swHL, bool swHrLr) =>
+    swStyle = swHL ? label.style_label_down : label.style_label_up
+    [swHLbarid, swprc, swHL_txt] = switch
+        swHL == true and swHrLr == true => [lastHHbar, lastHH, "HH"]
+        swHL == true and swHrLr == false => [lastHbar , lastH , "LH"]
+        swHL == false and swHrLr == true => [lastLbar , lastL , "HL"]
+        swHL == false and swHrLr == false => [lastLLbar, lastLL, "LL"]
+    swHLbarid := swHLbarid < maxlen ? maxlen : swHLbarid
+    if showSw
+        line.new(swHLbarid,swprc,bar_index,swprc,color = swColor,style = line.style_dotted)
+        if markX
+            label.new(int(math.avg(bar_index,swHLbarid)),swprc, "X", color = transp, textcolor = swColor, style = swStyle, size = size.small)
+
+BoS_ChoCh(bool B_C, bool UpDn) =>
+    [HLbarid, BCprc, BCcolor, BCtxt, BCstyle] = switch
+        B_C == true and UpDn == true => [lastHHbar, lastHH, bull, "BoS"  , label.style_label_down]
+        B_C == false and UpDn == true => [lastHbar , lastH , bull, "ChoCh", label.style_label_down]
+        B_C == false and UpDn == false => [lastLbar , lastL , bear, "ChoCh", label.style_label_up]
+        B_C == true and UpDn == false => [lastLLbar, lastLL, bear, "BoS"  , label.style_label_up]
+    HLbarid := HLbarid < maxlen ? maxlen : HLbarid
+    if showBC
+        line.new(HLbarid, BCprc, bar_index, BCprc, color = BCcolor, style = line.style_dashed)
+        label.new(int(math.avg(bar_index,HLbarid)), BCprc, BCtxt, color = transp, style = BCstyle, textcolor = BCcolor)
+
+mnMark(bool UD) =>
+    if showMn 
+        label.new(x = UD ? puUpbar : puDnbar, y = UD ? puUp : puDn, yloc = UD ? yloc.abovebar : yloc.belowbar, text = "", color = UD ? puUpco : puDnco, style = UD ? label.style_arrowdown : label.style_arrowup, size = size.tiny)
+
+if high > lastH
+    if low < bot and close > open
+        if low < idmB and lastHL != Lbar
+            IDM(true)
+            cfHL(true)
+            isBosUp := false
+            L := low
+            Lbar := bar_index
+
+    else
+        idmB := puDn
+        idmB_bar := puDnbar
+
+if low < lastL
+    if high > top and close < open
+        if high > idmS and lastHL != Hbar
+            IDM(false)
+            cfHL(false)
+            isBosDn := false
+            H := high
+            Hbar := bar_index
+
+    else
+        idmS := puUp
+        idmS_bar := puUpbar
+
+if isCocUp and lastHL != Lbar
+    if low < idmB
+        if idmB != lastL
+            IDM(true)
+        isBosUp := false
+        if high > lastH and close < open
+            H := high
+            Hbar := bar_index
+        lastH := H
+        lastHbar := Hbar
+        lastHH := H
+        lastHHbar := Hbar
+        cfHL(true)
+        L := low
+        Lbar := bar_index
+else if lastH != lastHH and high > lastH
+    if close > lastH
+        BoS_ChoCh(false,true)
+        cfHL(false)
+        isCocDn := false
+        isBosDn := false
+        isBosUp := true
+        isCocUp := true
+        lastL := L
+    else if high > lastH
+        lastH := high
+        sweep(true,false)
+
+if isCocDn and lastHL != Hbar
+    if high > idmS
+        if idmS != lastH
+            IDM(false)
+        isBosDn := false
+        if low < lastL and close > open
+            L := low
+            Lbar := bar_index
+        lastL := L
+        lastLbar := Lbar
+        lastLL := L
+        lastLLbar := Lbar
+        cfHL(false)
+        H := high
+        Hbar := bar_index
+else if low < lastL and lastL != lastLL
+    if close < lastL
+        BoS_ChoCh(false,false)
+        cfHL(true)
+        isCocDn := true
+        isCocUp := false
+        isBosUp := false
+        isBosDn := true
+        lastH := H
+        lastHbar := Hbar
+        lastHH := H
+        lastHHbar := Hbar
+    else if low < lastL
+        sweep(false,true)
+
+if isBosUp == false
+    if high > lastHH
+        if close > lastHH
+            if trend_up
+                BoS_ChoCh(true,true)
+            else 
+                BoS_ChoCh(false,true)
+            cfHL(false)
+            lastL := L
+            lastLbar := Lbar
+            lastLL := L
+            lastLLbar := Lbar
+            isCocUp := true
+            isBosUp := true
+            isCocDn := false
+            isBosDn := false
+        else
+            sweep(true,true)
+
+if isBosDn == false
+    if low < lastLL
+        if close < lastLL
+            if trend_dn
+                BoS_ChoCh(true,false)
+            else
+                BoS_ChoCh(false,false)
+            cfHL(true)
+            lastH := H
+            lastHbar := Hbar
+            lastHH := H
+            lastHHbar := Hbar
+            isCocUp := false
+            isBosUp := false
+            isCocDn := true
+            isBosDn := true
+        else
+            sweep(false,false)
+
+if high > top        
+    if low > bot
+        mnDn :=false
+    mnUp := true
+
+if low < bot
+    if high < top
+        mnUp := false
+    mnDn := true
+
+if mnUp[1] and not mnUp
+    mnMark(true)
+
+if mnDn[1] and not mnDn
+    mnMark(false)
+//
+
+
+if high > top
+    is_inside := false
+    puUp := high
+    puUpbar := bar_index
+
+if low < bot
+    is_inside := false
+    puDn := low
+    puDnbar := bar_index
+    top := high
+    bot := low
+
+if high > top
+    top := high
+    bot := low
+
+if high > H
+    H := high
+    Hbar := bar_index
+if high > idmS 
+    idmS := high
+    idmS_bar := bar_index
+if high > lastH
+    lastH := high
+    lastHbar := bar_index
+if high > lastHH
+    lastHH := high
+    lastHHbar := bar_index
+
+if low < L
+    L := low
+    Lbar := bar_index
+if low < idmB
+    idmB := low
+    idmB_bar := bar_index
+if low < lastL
+    lastL := low
+    lastLbar := bar_index
+if low < lastLL
+    lastLL := low
+    lastLLbar := bar_index
+//
+
+
+
+barcolor((is_inside and show_inside) ? inside_color :na)
+
+
+
+if barstate.islast
+    if showliveIDM
+        [liveIDM, liveIDMbar] = if isCocUp and lastHL == Hbar
+            [idmB, idmB_bar]
+        else if isCocDn and lastHL == Lbar
+            [idmS, idmS_bar]
+        lv_line := line.new(liveIDMbar, liveIDM, bar_index + 20, liveIDM, color = idmColor, style = line.style_dotted)
+        lv_lbl := label.new(bar_index + 20, liveIDM, "IDM", color = transp, textcolor = idmColor, style = isCocUp ? label.style_label_down : label.style_label_up, size = size.small)
+    else
+        lv_line := na
+        lv_lbl := na
+    line.delete(lv_line[1])
+    label.delete(lv_lbl[1])
