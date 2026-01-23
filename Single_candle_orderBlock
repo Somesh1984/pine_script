@@ -1,0 +1,95 @@
+//@version=6
+indicator("Single Candle Order Block (SCOB)", overlay = true)
+
+showSCOB = input.bool(true, title = "Show Single Candle Order Block (SCOB)", group = "Single Candle Order Block Settings")
+mitigationStyle = input.string("Close", title = "Mitigation Method", options = ["Close","Wick"], group = "Single Candle Order Block Settings")
+showLast = input.int(6, title = "Show Last X Single Candle Order Blocks", group = "Single Candle Order Block Settings", minval = 1, maxval = 15)
+volatilityFilter = input.bool(false, title = "Apply Volatility Filter", group = "Single Candle Order Block Settings")
+bullishScobColor = input.color(color.new(#00FF00, 80), title = "Bullish SCOB Color", group = "Style", inline = "c")
+bearishScobColor = input.color(color.new(#BD10E0, 80), title = "Bearish SCOB Color", group = "Style", inline = "c")
+
+type scob
+    float top
+    float bottom
+    int barStart
+    box block
+    bool broken
+
+var array<scob> bullishScobArray = array.new<scob>()
+var array<scob> bearishScobArray = array.new<scob>()
+
+f_check_overlap(array<scob> arr, float top, float bottom) =>
+    overlap = false
+    if bar_index > 0 and arr.size() > 1
+        for i = 0 to array.size(arr) - 1
+            sc = array.get(arr, i)
+            if (top < sc.top and top > sc.bottom) or (bottom > sc.bottom and bottom < sc.top)
+                overlap := true
+        overlap
+//
+detectBullishSCOB = open[2] > close[2] and close[1] > open[1] and close > open and low[1] < low[2] and close > high[1]
+detectBearishSCOB = open[2] < close[2] and close[1] < open[1] and close < open and high[1] > high[2] and close < low[1]
+
+atr = ta.atr(14)
+atrFilter = ta.sma(atr, 200)
+
+if detectBullishSCOB
+    sc = scob.new(high[1], low[1], time[1], na, false)
+    if not f_check_overlap(bullishScobArray, sc.top, sc.bottom)
+        if not volatilityFilter or atr > atrFilter
+            array.push(bullishScobArray, sc)
+//
+if detectBearishSCOB
+    sc = scob.new(high[1], low[1], time[1], na, false)
+    if not f_check_overlap(bearishScobArray, sc.top, sc.bottom)
+        if not volatilityFilter or atr > atrFilter
+            array.push(bearishScobArray, sc)
+//
+
+if showSCOB
+    counter = 0
+    i = array.size(bullishScobArray) - 1
+    while i >= 0
+        sc = array.get(bullishScobArray, i)
+        if counter < showLast
+            if na(sc.block)
+                sc.block := box.new(sc.barStart, sc.top, time, sc.bottom, xloc = xloc.bar_time,
+                 bgcolor = bullishScobColor, border_color = bullishScobColor, text = "Bu-SCOB", text_size = size.tiny)
+            if sc.bottom > (mitigationStyle == "Close" ? close : low)
+                rem = array.remove(bullishScobArray, i)
+                if not na(rem.block)
+                    box.delete(rem.block)
+            else
+                box.set_right(sc.block, time)
+            counter += 1
+        else
+            if not na(sc.block)
+                box.delete(sc.block)
+            sc.block := na
+        i -= 1
+
+    counter := 0
+    i := array.size(bearishScobArray) - 1
+    while i >= 0
+        sc = array.get(bearishScobArray, i)
+        if counter < showLast
+            if na(sc.block)
+                sc.block := box.new(sc.barStart, sc.top, time, sc.bottom, xloc = xloc.bar_time,
+                 bgcolor = bearishScobColor, border_color = bearishScobColor, text = "Be-SCOB", text_size = size.tiny)
+            if sc.top < (mitigationStyle == "Close" ? close : high)
+                rem = array.remove(bearishScobArray, i)
+                if not na(rem.block)
+                    box.delete(rem.block)
+            else
+                box.set_right(sc.block, time)
+            counter += 1
+        else
+            if not na(sc.block)
+                box.delete(sc.block)
+            sc.block := na
+        i -= 1
+//
+
+
+alertcondition(detectBullishSCOB, title="Bullish SCOB Detected", message="Bullish SCOB formed")
+alertcondition(detectBearishSCOB, title="Bearish SCOB Detected", message="Bearish SCOB formed")
