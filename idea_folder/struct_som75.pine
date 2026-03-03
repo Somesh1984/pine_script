@@ -1,0 +1,670 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © fjssj438
+
+
+//@version=6
+indicator("Somesh_Structure_Extended","struc_som", overlay = true,max_lines_count = 500,max_labels_count = 500)
+
+show_inside = input.bool(false,"show_inside",inline = "inside")
+inside_color = input.color(color.new(color.white,25),inline = "inside")
+showIDM = input.bool(true,"Mark previous IDM", group = "IDM",inline = "idm_1")
+idmColor = input.color(color.rgb(255, 255, 255), "--", group = "IDM",inline = "idm_1")
+showliveIDM = input.bool(true,"Mark live IDM", group = "IDM",inline = "idm_1")
+
+showHL = input.bool(true, "Mark H/L", group = "H/L marking options",inline = "H/L_1")
+HLcolor = input.color(color.blue, "H/L color", group = "H/L marking options",inline = "H/L_1")
+
+showSw = input.bool(true, "Show H/L sweeping lines", group = "H/L sweeps",inline = "H/L sweeps_1")
+swColor  = input.color(color.new(color.yellow,20), "--", group = "H/L sweeps",inline = "H/L sweeps_1")
+markX = input.bool(true, 'Mark "X"', group = "H/L sweeps",inline = "H/L sweeps_1")
+
+showBC = input.bool(true, "Mark BoS/ChoCH", group = "BoS/Choch",inline = "BoS/Choch_1")
+bull = input.color(color.green, " ", inline = "BoS/Choch_1",group = "BoS/Choch")
+bear = input.color(color.red  , " ", inline = "BoS/Choch_1",group = "BoS/Choch")
+
+showMn = input.bool(false, "Mark out internal structure", group = "Internal structue",inline = "Internal structue_1")
+sideways = input.bool(true,"inside","Shows inside candles in different color",group = "Internal structue",inline = "Internal structue_1")
+puUpco = input.color(color.red  , "High pivots", inline = "mnco", group = "Internal structue")
+puDnco = input.color(color.green, "Low pivots" , inline = "mnco", group = "Internal structue")
+
+
+// Higher Time Frame Inputs 
+htf = input.timeframe("75","Htf",inline = "htf_tf")
+tf_change_color = input.color(color.new(color.yellow,70),inline = "htf_tf")
+
+
+
+is_inside = true
+
+
+//#region ===== STRUCTURE STATE VARIABLES ==================
+
+// =====================================================================
+// 1️⃣ VALID CANDLE RANGE (base reference for structure)
+// =====================================================================
+
+// Candle ka valid top & bottom (structure calculations ka base)
+var top = high
+var bot = low
+
+
+// =====================================================================
+// 2️⃣ INTERNAL / MINOR STRUCTURE STATE
+// =====================================================================
+
+// Minor structure direction flags (internal structure logic)
+var bool mnUp = bool(na)
+var bool mnDn = bool(na)
+float mnStrc = na
+
+
+// =====================================================================
+// 3️⃣ TEMPORARY MAJOR SWING FORMATION (repaint stage)
+// =====================================================================
+
+// Current Temporary Major Swing High (formation stage – repaint ho sakta hai)
+var H = high
+var Hbar = bar_index
+
+// Current Temporary Major Swing Low (formation stage – repaint ho sakta hai)
+var L = low
+var int Lbar = bar_index
+
+
+// =====================================================================
+// 4️⃣ PREVIOUS MAJOR SWING MEMORY (comparison + sweep detection)
+// =====================================================================
+
+// Previous Major Swing High (comparison reference + sweep detect)
+var lastH = high  
+var int lastHbar = bar_index 
+
+// Previous Major Swing Low (comparison reference + sweep detect)
+var lastL = low
+var int lastLbar = bar_index
+
+
+// =====================================================================
+// 5️⃣ CONFIRMED MAJOR STRUCTURE LEVELS (non-repaint)
+// =====================================================================
+
+// Confirmed Major Higher High (bullish BOS ke baad lock hota hai)
+var lastHH = high
+var int lastHHbar = bar_index
+
+// Confirmed Major Lower Low (bearish BOS ke baad lock hota hai)
+var lastLL = low
+var int lastLLbar = bar_index
+
+
+// =====================================================================
+// 6️⃣ INTERNAL PULLBACK LEVELS (minor structure)
+// =====================================================================
+
+// Potential Internal High (pullback high – minor structure reference)
+var puUp = high
+var int puUpbar = na
+
+// Potential Internal Low (pullback low – minor structure reference)
+var puDn = low
+var int puDnbar = na
+
+
+// =====================================================================
+// 7️⃣ IDM LEVELS (inducement / structure validation)
+// =====================================================================
+
+// Bullish IDM (last pullback low before bullish BOS)
+var idmB = low
+var int idmB_bar = na
+
+// Bearish IDM (last pullback high before bearish BOS)
+var idmS = high
+var int idmS_bar = na
+
+
+// =====================================================================
+// 8️⃣ VISUAL OBJECTS + STATE FLAGS
+// =====================================================================
+
+// Last structure label (reuse / delete purpose)
+var label lv_lbl = na
+
+// Last structure line (reuse / delete purpose)
+var line lv_line = na
+
+// Bar index of last updated swing (H ya L me se jo latest ho)
+var int lastHL = na
+lastHL := math.max(Hbar, Lbar)
+
+// Structure state flags
+var bool isBosUp = false
+var bool isBosDn = false
+var bool isCocUp = bool(na)
+var bool isCocDn = bool(na)
+
+//#endregion ===== STRUCTURE STATE VARIABLES ==================
+
+
+
+
+
+
+//#region ================= USER DEFINED TYPES =================
+
+
+enum CandleLocation
+    AboveTop
+    BelowBottom
+    InsideRange
+    Ranging
+//
+
+
+detectLocation(float top, float bot, float cHigh, float cLow, float cClose) =>
+    cClose > top  ? CandleLocation.AboveTop :
+     cClose < bot  ? CandleLocation.BelowBottom :
+     (cHigh <= top and cLow >= bot) ?
+         CandleLocation.InsideRange :
+         CandleLocation.Ranging
+//
+
+// =====================================================================
+// CANDLE SNAPSHOT (read-only, current / stored bar context)
+// =====================================================================
+type Candle
+    float High
+    float Low
+    float Open
+    float Close
+    int   Bar_index
+    int   Time
+    int   Time_close
+    string tf
+    CandleLocation loc
+//
+
+
+
+
+// =====================================================================
+// INTERNAL / MINOR STRUCTURE (pullbacks + IDM)
+// =====================================================================
+type InternalStruct
+    // Potential Internal High
+    // (pullback high – minor structure, formation stage)
+    Candle puUp
+
+    // Potential Internal Low
+    // (pullback low – minor structure, formation stage)
+    Candle puDn
+
+    // Bullish IDM
+    // (last pullback low before bullish BOS – confirmation reference)
+    Candle idmB
+
+    // Bearish IDM
+    // (last pullback high before bearish BOS – confirmation reference)
+    Candle idmS
+//
+
+
+// =====================================================================
+// STRUCTURE STATE / FLAGS (pure logic, no price data)
+// =====================================================================
+type StructState
+    bool isBosUp     // bullish BOS active
+    bool isBosDn     // bearish BOS active
+    bool isCocUp     // bullish ChoCH active
+    bool isCocDn     // bearish ChoCH active
+    int  lastHL      // last updated swing bar (max of H / L)
+//
+
+
+// =====================================================================
+// MAJOR STRUCTURE (price memory via candle snapshots)
+// =====================================================================
+type MajorStruct
+    // Current temporary major swings (formation stage – repaint possible)
+    Candle H         // current major swing high candle
+    Candle L         // current major swing low candle
+
+    // Previous major swings (comparison + sweep detection)
+    Candle lastH     // previous major swing high
+    Candle lastL     // previous major swing low
+
+    // Confirmed structure levels (non-repaint, BOS confirmed)
+    Candle lastHH    // confirmed Higher High
+    Candle lastLL    // confirmed Lower Low
+//
+
+
+//#endregion ================= USER DEFINED TYPES =================
+
+
+
+
+
+
+
+trend_up = isBosUp or isCocUp
+trend_dn = isCocDn or isBosDn
+
+maxlen = bar_index - 500
+color transp = color.new(#36f8de, 100)
+
+
+
+//#region =================== User Defined Functions ========================
+
+IDM(bool BS) =>
+    IDMid = BS ? idmB_bar : idmS_bar
+    idmprc = BS ? idmB : idmS
+    idmStyle = BS ? label.style_label_up : label.style_label_down
+    IDMid := IDMid < maxlen ? maxlen : IDMid
+    if showIDM
+        line.new(IDMid,idmprc,bar_index,idmprc,color = idmColor,style = line.style_dotted)
+        label.new(int(math.avg(bar_index,IDMid)),idmprc, "IDM", color = transp, textcolor = idmColor, style = idmStyle,size = size.small)
+//
+
+cfHL(bool ifHL) =>
+    [ifHLbarid, HLprc] = switch
+        ifHL => [Hbar, H]
+        => [Lbar, L]
+    ifHL_txt = if ifHL
+        if H == lastHH
+            "HH"
+        else
+            "LH"
+    else
+        if L == lastLL
+            "LL"
+        else
+            "HL"
+    cfHLStyle = ifHL ? label.style_label_down : label.style_label_up
+    if showHL
+        label.new(ifHLbarid,HLprc,ifHL_txt, color = transp, textcolor = HLcolor, style = cfHLStyle)
+//
+
+sweep(bool swHL, bool swHrLr) =>
+    swStyle = swHL ? label.style_label_down : label.style_label_up
+    [swHLbarid, swprc, swHL_txt] = switch
+        swHL == true and swHrLr == true => [lastHHbar, lastHH, "HH"]
+        swHL == true and swHrLr == false => [lastHbar , lastH , "LH"]
+        swHL == false and swHrLr == true => [lastLbar , lastL , "HL"]
+        swHL == false and swHrLr == false => [lastLLbar, lastLL, "LL"]
+    swHLbarid := swHLbarid < maxlen ? maxlen : swHLbarid
+    if showSw
+        line.new(swHLbarid,swprc,bar_index,swprc,color = swColor,style = line.style_dotted)
+        if markX
+            label.new(int(math.avg(bar_index,swHLbarid)),swprc, "X", color = transp, textcolor = swColor, style = swStyle, size = size.small)
+//
+
+BoS_ChoCh(bool B_C, bool UpDn) =>
+    [HLbarid, BCprc, BCcolor, BCtxt, BCstyle] = switch
+        B_C == true and UpDn == true => [lastHHbar, lastHH, bull, "BoS"  , label.style_label_down]
+        B_C == false and UpDn == true => [lastHbar , lastH , bull, "ChoCh", label.style_label_down]
+        B_C == false and UpDn == false => [lastLbar , lastL , bear, "ChoCh", label.style_label_up]
+        B_C == true and UpDn == false => [lastLLbar, lastLL, bear, "BoS"  , label.style_label_up]
+    HLbarid := HLbarid < maxlen ? maxlen : HLbarid
+    if showBC
+        line.new(HLbarid, BCprc, bar_index, BCprc, color = BCcolor, style = line.style_dashed)
+        label.new(int(math.avg(bar_index,HLbarid)), BCprc, BCtxt, color = transp, style = BCstyle, textcolor = BCcolor)
+//
+
+mnMark(bool UD) =>
+    if showMn 
+        label.new(x = UD ? puUpbar : puDnbar, y = UD ? puUp : puDn, yloc = UD ? yloc.abovebar : yloc.belowbar, text = "", color = UD ? puUpco : puDnco, style = UD ? label.style_arrowdown : label.style_arrowup, size = size.tiny)
+//
+
+//#endregion =================== User Defined Functions ========================
+
+
+
+//#region ================= Initialize User define variables for state ==============
+
+Candle cand = Candle.new(high,low,open,close,bar_index,time,time_close,timeframe.period,detectLocation(top,bot,high,low,close)) 
+
+
+
+
+//#endregion
+
+
+
+
+
+
+
+//#region ============== Updating Major Swing and Idm ===================
+
+if high > lastH
+    if low < bot and close > open
+        if low < idmB and lastHL != Lbar
+            IDM(true)
+            cfHL(true)
+            isBosUp := false
+            L := low
+            Lbar := bar_index
+
+    else
+        idmB := puDn
+        idmB_bar := puDnbar
+
+if low < lastL
+    if high > top and close < open
+        if high > idmS and lastHL != Hbar
+            IDM(false)
+            cfHL(false)
+            isBosDn := false
+            H := high
+            Hbar := bar_index
+
+    else
+        idmS := puUp
+        idmS_bar := puUpbar
+//
+
+//#endregion ============== Updating Major Swing and Idm ===================
+
+
+//#region =====================  Updating  ChoCH and Bos =========================
+
+if isCocUp and lastHL != Lbar
+    if low < idmB
+        if idmB != lastL
+            IDM(true)
+        isBosUp := false
+        if high > lastH and close < open
+            H := high
+            Hbar := bar_index
+        lastH := H
+        lastHbar := Hbar
+        lastHH := H
+        lastHHbar := Hbar
+        cfHL(true)
+        L := low
+        Lbar := bar_index
+else if lastH != lastHH and high > lastH
+    if close > lastH
+        BoS_ChoCh(false,true)
+        cfHL(false)
+        isCocDn := false
+        isBosDn := false
+        isBosUp := true
+        isCocUp := true
+        lastL := L
+    else if high > lastH
+        lastH := high
+        sweep(true,false)
+//
+
+
+if isCocDn and lastHL != Hbar
+    if high > idmS
+        if idmS != lastH
+            IDM(false)
+        isBosDn := false
+        if low < lastL and close > open
+            L := low
+            Lbar := bar_index
+        lastL := L
+        lastLbar := Lbar
+        lastLL := L
+        lastLLbar := Lbar
+        cfHL(false)
+        H := high
+        Hbar := bar_index
+else if low < lastL and lastL != lastLL
+    if close < lastL
+        BoS_ChoCh(false,false)
+        cfHL(true)
+        isCocDn := true
+        isCocUp := false
+        isBosUp := false
+        isBosDn := true
+        lastH := H
+        lastHbar := Hbar
+        lastHH := H
+        lastHHbar := Hbar
+    else if low < lastL
+        sweep(false,true)
+//
+
+if isBosUp == false
+    if high > lastHH
+        if close > lastHH
+            if trend_up
+                BoS_ChoCh(true,true)
+            else 
+                BoS_ChoCh(false,true)
+            cfHL(false)
+            lastL := L
+            lastLbar := Lbar
+            lastLL := L
+            lastLLbar := Lbar
+            isCocUp := true
+            isBosUp := true
+            isCocDn := false
+            isBosDn := false
+        else
+            sweep(true,true)
+//
+
+if isBosDn == false
+    if low < lastLL
+        if close < lastLL
+            if trend_dn
+                BoS_ChoCh(true,false)
+            else
+                BoS_ChoCh(false,false)
+            cfHL(true)
+            lastH := H
+            lastHbar := Hbar
+            lastHH := H
+            lastHHbar := Hbar
+            isCocUp := false
+            isBosUp := false
+            isCocDn := true
+            isBosDn := true
+        else
+            sweep(false,false)
+////
+
+
+//#endregion =====================  Updating  ChoCH and Bos =========================
+
+
+//#region=================== Marking High And Low Minor ===================
+
+is_reversal = bool(na)
+
+if high > top        
+    if low > bot
+        mnDn :=false
+    mnUp := true
+
+if low < bot
+    if high < top
+        mnUp := false
+    mnDn := true
+
+if mnUp[1] and not mnUp
+    mnMark(true)
+ 
+
+if mnDn[1] and not mnDn
+    if close > top
+        is_reversal := true
+    mnMark(false)
+
+
+//
+
+// plotshape(is_reversal)
+
+//#endregion ================= Minor High low Marking   ===========================
+
+
+
+//#region ======================== Updating Structure State Variables ====================
+
+// ---------------------------------------------------------------------
+        // 1️⃣ INSIDE / RANGE BREAK CHECK (internal structure formation)
+// ---------------------------------------------------------------------
+
+// Agar candle ka high current top ke upar gaya
+// → inside structure break
+// → internal pullback high mark karo
+
+// up_close_candle = bool(na)
+
+if high > top
+    is_inside := false          // ab candle inside nahi hai
+    puUp := high               // potential internal high update
+    puUpbar := bar_index       // uska bar index
+    // if close > top
+    //     up_close_candle := true
+//
+
+
+// plotshape(up_close_candle)
+
+
+// Agar candle ka low current bottom ke neeche gaya
+// → inside structure break
+// → internal pullback low mark karo
+
+if low < bot
+    is_inside := false         // ab candle inside nahi hai
+    puDn := low                // potential internal low update
+    puDnbar := bar_index       // uska bar index
+    top := high                // range reset
+    bot := low
+//
+
+// Agar sirf high upar gaya (range expand hui)
+// → naya valid top–bottom set karo
+if high > top
+    top := high
+    bot := low
+//
+
+
+// ---------------------------------------------------------------------
+// 2️⃣ TEMPORARY MAJOR SWING FORMATION (repaint stage)
+// ---------------------------------------------------------------------
+
+// Current major swing high candidate
+if high > H
+    H := high
+    Hbar := bar_index
+
+// Current bearish IDM candidate (pullback high before bearish BOS)
+if high > idmS 
+    idmS := high
+    idmS_bar := bar_index
+
+// Previous major swing high (comparison / sweep reference)
+if high > lastH
+    lastH := high
+    lastHbar := bar_index
+
+// Confirmed Higher High memory (will be used after BOS)
+if high > lastHH
+    lastHH := high
+    lastHHbar := bar_index
+
+
+// ---------------------------------------------------------------------
+// 3️⃣ TEMPORARY MAJOR SWING LOW FORMATION
+// ---------------------------------------------------------------------
+
+// Current major swing low candidate
+if low < L
+    L := low
+    Lbar := bar_index
+
+// Current bullish IDM candidate (pullback low before bullish BOS)
+if low < idmB
+    idmB := low
+    idmB_bar := bar_index
+
+// Previous major swing low (comparison / sweep reference)
+if low < lastL
+    lastL := low
+    lastLbar := bar_index
+
+// Confirmed Lower Low memory (will be used after BOS)
+if low < lastLL
+    lastLL := low
+    lastLLbar := bar_index
+//
+
+//#endregion ==================== Updation of Structure State Variables ====================
+
+
+
+
+
+
+
+
+
+//#region ============= Live IDM Updation ====================================
+if barstate.islast
+    if showliveIDM
+        [liveIDM, liveIDMbar] = if isCocUp and lastHL == Hbar
+            [idmB, idmB_bar]
+        else if isCocDn and lastHL == Lbar
+            [idmS, idmS_bar]
+        fix_bar =  ((bar_index -liveIDMbar) <= 500) ? liveIDMbar : bar_index-500
+        lv_line := line.new(fix_bar, liveIDM, bar_index + 20, liveIDM, color = idmColor, style = line.style_dotted)
+        lv_lbl := label.new(bar_index + 20, liveIDM, "IDM", color = transp, textcolor = idmColor, style = isCocUp ? label.style_label_down : label.style_label_up, size = size.small)
+    else
+        lv_line := na
+        lv_lbl := na
+    line.delete(lv_line[1])
+    label.delete(lv_lbl[1])
+//
+
+//#endregion ============== Live Idm============
+
+//#region   ________________ Background color_____________________________
+
+barcolor((is_inside and show_inside) ? inside_color :na)
+show_trend = input.bool(false,"Show_Trend")
+
+trend_color = if show_trend
+    trend_up ? color.new(color.lime,95) : color.new(color.red,95)
+bgcolor(trend_color)
+
+//#endregion _____________________ Background_Color______________________
+
+
+show_htf_seperator =input.bool(false,"Htf-Sep")
+
+if timeframe.change(htf) and show_htf_seperator
+    line.new(bar_index,high+5,bar_index,low-5,extend = extend.both,color = tf_change_color)
+
+
+
+// 
+cand_loc = cand.loc 
+
+if not na(cand_loc) 
+    if bar_index != bar_index[1]//cand_loc != cand_loc[1]
+        log.info(str.tostring(cand.loc)+"\n"+str.tostring(bar_index))
+
+
+plot(bar_index,display = display.status_line)
+
+
+
+// minor trend 
+
+color_minor = mnDn ? color.new(color.red,80) : color.new(color.lime,80)
+
+show_minor = input.bool(false,"show_minor")
+
+bgcolor(show_minor ? color_minor : na)

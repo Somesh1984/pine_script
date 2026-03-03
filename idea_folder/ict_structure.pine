@@ -1,0 +1,150 @@
+// Simple ICT Market Structure indicator (internal + external MSS/BOS)
+// Creates labels and alerts for MSS / BOS (internal and external)
+// Based on logic summarized in ict.md
+
+//@version=5
+indicator("ICT Structure (MSS/BOS) - Simple", overlay=true, max_lines_count=500, max_labels_count=500)
+
+// Inputs
+showms = input.bool(true, "Show ICT Market Structure")
+ms_type = input.string("All", "Show Type", options=["All","Internal","External"]) 
+
+swingSizeExt = input.int(20, "External swing size", minval=1)
+swingSizeInt = input.int(6, "Internal swing size", minval=1)
+
+lbl_size = input.string("Small", "Label size", options=["Tiny","Small","Normal"]) 
+label_sz = lbl_size == "Tiny" ? size.tiny : lbl_size == "Small" ? size.small : size.normal
+
+bull_col = input.color(color.green, "Bullish color")
+bear_col = input.color(color.red, "Bearish color")
+int_bull_col = input.color(color.new(color.green, 0), "Internal Bull color")
+int_bear_col = input.color(color.new(color.red, 0), "Internal Bear color")
+
+// State
+var int t_MS = 0       // external memory (1=last bull, -1=last bear)
+var int int_t_MS = 0   // internal memory
+
+// Swing holders
+var float y_up = na
+var float y_dn = na
+var int x_up = na
+var int x_dn = na
+var bool crossed_up = false
+var bool crossed_down = false
+
+var float internal_y_up = na
+var float internal_y_dn = na
+var int internal_x_up = na
+var int internal_x_dn = na
+var bool internal_up_broke = false
+var bool internal_dn_broke = false
+
+// Helper: Show_MS and swing calculator (copied from main script for matching behavior)
+color transparent = #ffffff00
+show_ms(x, y, txt, css, dashed, down, lbl_size) =>
+    label.new(int(math.avg(x, bar_index)), y, txt, color = transparent, textcolor = css, style = down ? label.style_label_down : label.style_label_up, size = lbl_size)
+    line.new(x, y, bar_index, y, color = css, style = dashed ? line.style_dashed : line.style_solid)
+
+// Swings detection/measurements (copied)
+calculate_swing_points(length) =>
+    var prev = 0
+    prev := high[length] > ta.highest(length) ? 0 : low[length] < ta.lowest(length) ? 1 : prev[1]
+    t = prev == 0 and prev[1] != 0 ? high[length] : 0
+    b = prev == 1 and prev[1] != 1 ? low[length] : 0
+    [t, b]
+
+// Swing detection using calculate_swing_points to match main script
+// use plain assignment to avoid undeclared-identifier with :=
+n = bar_index
+[high_ms, low_ms] = calculate_swing_points(swingSizeExt)
+[int_high_ms, int_low_ms] = calculate_swing_points(swingSizeInt)
+
+// When swings appear, set candidate swing coords (mirrors original script naming)
+if low_ms
+    crossed_down := true
+    y_dn := low_ms
+    x_dn := n - swingSizeExt
+
+if high_ms
+    crossed_up := true
+    y_up := high_ms
+    x_up := n - swingSizeExt
+
+if int_low_ms
+    internal_dn_broke := true
+    internal_y_dn := int_low_ms
+    internal_x_dn := n - swingSizeInt
+
+if int_high_ms
+    internal_up_broke := true
+    internal_y_up := int_high_ms
+    internal_x_up := n - swingSizeInt
+
+// Detection: internal first (smaller moves)
+bull_mss = false
+bull_bos = false
+bear_mss = false
+bear_bos = false
+
+// Internal bullish
+if internal_up_broke and ta.crossover(close, internal_y_up) and (not na(internal_y_up)) and (internal_y_up != y_up)
+    MSS = int_t_MS < 0
+    int_t_MS := 1
+    internal_up_broke := false
+    bull_mss := MSS
+    bull_bos := not MSS
+    if showms and (ms_type == "All" or ms_type == "Internal")
+        show_ms(internal_x_up, internal_y_up, MSS ? "MSS" : "BOS", MSS ? int_bull_col : int_bull_col, true, false, label_sz)
+
+// Internal bearish
+if internal_dn_broke and ta.crossunder(close, internal_y_dn) and (not na(internal_y_dn)) and (internal_y_dn != y_dn)
+    MSS = int_t_MS > 0
+    int_t_MS := -1
+    internal_dn_broke := false
+    bear_mss := MSS
+    bear_bos := not MSS
+    if showms and (ms_type == "All" or ms_type == "Internal")
+        show_ms(internal_x_dn, internal_y_dn, MSS ? "MSS" : "BOS", MSS ? int_bear_col : int_bear_col, true, true, label_sz)
+
+// Alerts for internal
+alertcondition(bull_mss, title="Bullish MSS", message="Bullish MSS (internal) detected")
+alertcondition(bear_mss, title="Bearish MSS", message="Bearish MSS (internal) detected")
+alertcondition(bull_bos, title="Bullish BOS", message="Bullish BOS (internal) detected")
+alertcondition(bear_bos, title="Bearish BOS", message="Bearish BOS (internal) detected")
+
+// External detection
+bull_mss_ = false
+bull_bos_ = false
+bear_mss_ = false
+bear_bos_ = false
+
+if crossed_up and ta.crossover(close, y_up) and (not na(y_up))
+    MSS = t_MS < 0
+    t_MS := 1
+    crossed_up := false
+    bull_mss_ := MSS
+    bull_bos_ := not MSS
+    if showms and (ms_type == "All" or ms_type == "External")
+        show_ms(x_up, y_up, MSS ? "MSS+" : "BOS+", MSS ? bull_col : bull_col, false, false, label_sz)
+
+if crossed_down and ta.crossunder(close, y_dn) and (not na(y_dn))
+    MSS = t_MS > 0
+    t_MS := -1
+    crossed_down := false
+    bear_mss_ := MSS
+    bear_bos_ := not MSS
+    if showms and (ms_type == "All" or ms_type == "External")
+        show_ms(x_dn, y_dn, MSS ? "MSS+" : "BOS+", MSS ? bear_col : bear_col, false, true, label_sz)
+
+// Alerts for external
+alertcondition(bull_mss_, title="Bullish MSS+", message="Bullish MSS+ detected")
+alertcondition(bear_mss_, title="Bearish MSS+", message="Bearish MSS+ detected")
+alertcondition(bull_bos_, title="Bullish BOS+", message="Bullish BOS+ detected")
+alertcondition(bear_bos_, title="Bearish BOS+", message="Bearish BOS+ detected")
+
+// Optional debug display: small labels showing t_MS and int_t_MS
+show_debug = input.bool(false, "Show debug (t_MS / int_t_MS)")
+if show_debug and barstate.islast
+    label.new(bar_index, high, "t_MS=" + str.tostring(t_MS) + " int_t_MS=" + str.tostring(int_t_MS), xloc=xloc.bar_index, yloc=yloc.abovebar, color=color.new(color.black,80), textcolor=color.white, style=label.style_label_left)
+
+// End of indicator

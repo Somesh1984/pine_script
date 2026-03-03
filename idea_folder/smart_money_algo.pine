@@ -3,14 +3,14 @@
 
 //@version=5
 indicator(title = "Smart Money Algo Pro E5 - CHADBULL ", overlay = true, max_bars_back = 5000, max_lines_count = 500, max_boxes_count = 500, max_labels_count = 500,calc_bars_count = 5000)
-showHL = input.bool(false, "Major Pullback", inline = "HL", group = "Pullback", inline = 'smc11')
+showHL = input.bool(false, "Major Pullback", inline = "HL", group = "Pullback")
 
 colorHL = input.color(#000000, "", group = "Pullback", inline='smc11')
 showMn = input.bool(false, "Minor pullback", group = "Pullback")
 
 //market structure
 showSMC = input.bool(true, "True SMC Market Structure", group = "Market Structure",inline ='smc1')
-lengSMC = input.int(40, title=": Lenght", inline="liveSMC", group="Market Structure", inline = 'smc1')
+lengSMC = input.int(40, title=": Lenght", inline="liveSMC", group="Market Structure")
 colorIDM = input.color(color.rgb(0, 0, 0, 20), "IDM", group = "Market Structure")
 structure_type = input.string ("Choch with IDM",title='Smc Structure Type ', group="Market Structure", options=["Choch without IDM", "Choch with IDM"])
 showCircleHL = input.bool(true, "True SMC Swing", inline = "HL", group = "Market Structure")
